@@ -104,8 +104,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ needs.prepare.outputs.revision }}
         run: |
-          if gh release view v14.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view v14.0.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; new APK is available in Actions artifacts."
           else
-            gh release create v14.0.0 "$RUNNER_TEMP"/apk/*.apk --repo "$GITHUB_REPOSITORY" --target "$REVISION" --title "English Comeback 14.0" --notes "Initial Android test build unless release-signing secrets were configured. Export a JSON backup before switching apps or installing a differently signed update. PWA and APK data stores are separate."
+            gh release create v14.0.1 "$RUNNER_TEMP"/apk/*.apk --repo "$GITHUB_REPOSITORY" --target "$REVISION" --title "English Comeback 14.0.1" --notes "Android startup crash fix for offline WebView. Test APK unless release-signing secrets were configured. Runtime verification on Android 10 is pending. Export a JSON backup before switching apps or installing a differently signed update. PWA and APK data stores are separate."
           fi
