@@ -1,0 +1,111 @@
+name: English Comeback - Web and Android
+on:
+  push:
+    branches: [main]
+    paths: ['English-Comeback-GitHub.zip', 'web/**', 'android/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: english-comeback-build
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.rev.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Import prepared source archive once
+        run: |
+          set -euo pipefail
+          if [ ! -f web/index.html ]; then
+            tmp="$(mktemp -d)"
+            unzip -q English-Comeback-GitHub.zip -d "$tmp"
+            cp -a "$tmp/English-Comeback/web" "$tmp/English-Comeback/android" .
+            cp "$tmp/English-Comeback/README.md" "$tmp/English-Comeback/DEPLOY_AR.md" "$tmp/English-Comeback/.gitignore" .
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add web android README.md DEPLOY_AR.md .gitignore
+            git commit -m 'Import English Comeback v14 web and Android sources'
+            git push origin main
+          fi
+      - id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  pages:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - uses: actions/deploy-pages@v4
+        id: deploy
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build APK
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apk"
+          if [ -n "$KEYSTORE_B64" ]; then
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/english-comeback.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+            gradle --no-daemon :app:assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk/English-Comeback.apk"
+            rm -f "$ANDROID_KEYSTORE_FILE"
+          else
+            gradle --no-daemon :app:assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/apk/English-Comeback-test.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: English-Comeback-APK
+          path: ${{ runner.temp }}/apk/*.apk
+          if-no-files-found: error
+      - name: Publish first APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          if gh release view v14.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; new APK is available in Actions artifacts."
+          else
+            gh release create v14.0.0 "$RUNNER_TEMP"/apk/*.apk --repo "$GITHUB_REPOSITORY" --target "$REVISION" --title "English Comeback 14.0" --notes "Initial Android test build unless release-signing secrets were configured. Export a JSON backup before switching apps or installing a differently signed update. PWA and APK data stores are separate."
+          fi
